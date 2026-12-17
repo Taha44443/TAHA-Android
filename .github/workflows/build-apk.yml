@@ -21,23 +21,40 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Find and extract project ZIP
+      - name: Extract project
         run: |
           mkdir -p source
           ZIP=$(find . -maxdepth 2 -type f -name "*.zip" | head -n 1)
-          if [ -z "$ZIP" ]; then
-            echo "Project ZIP not found!"
-            exit 1
-          fi
+          test -n "$ZIP" || { echo "ZIP not found"; exit 1; }
           unzip -q "$ZIP" -d source
+
+      - name: Fix debug signing
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          found = False
+          for p in Path("source").rglob("build.gradle*"):
+              s = p.read_text()
+              updated = re.sub(
+                  r'(?m)^[ \t]*signingConfig[ \t]*(?:=[ \t]*)?signingConfigs\.(?:getByName\(["\']debugConfig["\']\)|debugConfig)[ \t]*;?[ \t]*\n?',
+                  '',
+                  s
+              )
+              if updated != s:
+                  p.write_text(updated)
+                  found = True
+                  print("Fixed:", p)
+
+          if not found:
+              raise SystemExit("Debug signing line not found; inspect Gradle config.")
+          PY
 
       - name: Build APK
         run: |
           WRAPPER=$(find source -type f -name gradlew | head -n 1)
-          if [ -z "$WRAPPER" ]; then
-            echo "Gradle wrapper not found!"
-            exit 1
-          fi
+          test -n "$WRAPPER" || { echo "gradlew not found"; exit 1; }
           PROJECT_DIR=$(dirname "$WRAPPER")
           cd "$PROJECT_DIR"
           chmod +x gradlew
@@ -46,10 +63,7 @@ jobs:
       - name: Prepare APK
         run: |
           APK=$(find source -type f -path "*/build/outputs/apk/debug/*.apk" | head -n 1)
-          if [ -z "$APK" ]; then
-            echo "APK not found!"
-            exit 1
-          fi
+          test -n "$APK" || { echo "APK not found"; exit 1; }
           cp "$APK" TAHA-debug.apk
 
       - name: Upload APK
